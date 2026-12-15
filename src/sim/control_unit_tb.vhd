@@ -11,34 +11,30 @@ architecture Behavioral of control_unit_tb is
     signal clk : std_logic := '0';
     signal rst : std_logic := '0';
 
-    -- Mouse inputs
     signal L : std_logic := '0';
     signal R : std_logic := '0';
     signal X : integer range 0 to 639 := 0;
     signal Y : integer range 0 to 479 := 0;
 
-    -- Board buttons
     signal BTNL : std_logic := '0';
     signal BTNR : std_logic := '0';
     signal BTNU : std_logic := '0';
     signal BTND : std_logic := '0';
     signal BTNC : std_logic := '0';
 
-    -- Image buffer outputs
+    --image buffer outputs
     signal enable : std_logic;
     signal write_addr : integer range 0 to 307199;
     signal color : std_logic_vector(11 downto 0);
 
-    -- Memory outputs
+    --memory outputs
     signal selected_slot : integer range 0 to NUM_SLOTS-1;
     signal load_request : std_logic;
     signal save_request : std_logic;
 
-    -- SSD output
     signal display_enable : std_logic;
 
 begin
-
     clk <= not clk after 20 ns;
 
     sim: entity work.control_unit
@@ -48,28 +44,22 @@ begin
         port map (
             clk => clk,
             rst => rst,
-
             L => L,
             R => R,
             X => X,
             Y => Y,
-
             BTNL => BTNL,
             BTNR => BTNR,
             BTNU => BTNU,
             BTND => BTND,
             BTNC => BTNC,
-
             enable => enable,
             write_addr => write_addr,
             color => color,
-
             selected_slot => selected_slot,
             load_request => load_request,
             save_request => save_request,
-
-            display_enable => display_enable
-        );
+            display_enable => display_enable);
 
     process
 
