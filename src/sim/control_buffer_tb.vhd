@@ -1,22 +1,23 @@
 library IEEE;
 use IEEE.STD_LOGIC_1164.ALL;
+use IEEE.NUMERIC_STD.ALL;
 
 entity control_buffer_tb is
 end control_buffer_tb;
 
 architecture Behavioral of control_buffer_tb is
 
-    constant CLK_PERIOD : time := 20 ns;
+    constant CLK_PERIOD : time := 40 ns;
 
     signal clk : std_logic := '0';
     signal rst : std_logic := '0';
 
-    -- Mouse inputs
-    signal L : std_logic := '0';
-    signal R : std_logic := '0';
-
-    signal X : integer range 0 to 639 := 0;
-    signal Y : integer range 0 to 479 := 0;
+    signal clk100 : std_logic := '0';
+    signal data_ready : std_logic := '0';
+    signal ps2_button_left, ps2_button_right : std_logic := '0';
+    signal ps2_x, ps2_y : std_logic_vector(8 downto 0) := (others => '0');
+    signal X : integer range 0 to 639;
+    signal Y : integer range 0 to 479;
 
     -- Board buttons
     signal BTNL : std_logic := '0';
@@ -40,6 +41,7 @@ architecture Behavioral of control_buffer_tb is
 begin
 
     clk <= not clk after CLK_PERIOD / 2;
+    clk100 <= not clk100 after 5 ns;
 
     -- Control Unit
     CU : entity work.control_unit
@@ -50,10 +52,14 @@ begin
             clk => clk,
             rst => rst,
 
-            L => L,
-            R => R,
-            X => X,
-            Y => Y,
+            clk100 => clk100,
+            data_ready => data_ready,
+            ps2_button_left => ps2_button_left,
+            ps2_button_right => ps2_button_right,
+            ps2_x => ps2_x,
+            ps2_y => ps2_y,
+            cursor_x => X,
+            cursor_y => Y,
 
             BTNL => BTNL,
             BTNR => BTNR,
@@ -86,11 +92,47 @@ begin
 
     -- Test process
     process
+        variable L, R : std_logic := '0';
 
         procedure tick is
         begin
             wait until rising_edge(clk);
             wait for 1 ns;
+        end procedure;
+
+        -- Send one PS/2 packet, aligned to the 25 MHz clock.
+        procedure packet(dx, dy : integer; left_btn, right_btn : std_logic) is
+        begin
+            tick;
+            ps2_x <= std_logic_vector(to_signed(dx, 9));
+            ps2_y <= std_logic_vector(to_signed(dy, 9));
+            ps2_button_left <= left_btn;
+            ps2_button_right <= right_btn;
+            data_ready <= '1';
+            wait until rising_edge(clk100);
+            wait for 1 ns;
+            data_ready <= '0';
+            -- Three edges: synchronize request and capture payload.
+            tick;
+            tick;
+            tick;
+        end procedure;
+
+        procedure mouse(px, py : integer; left_btn, right_btn : std_logic) is
+            variable dx, dy : integer;
+        begin
+            -- Split large movements into legal signed 9-bit packets.
+            while abs(px-X) > 255 or abs(py-Y) > 255 loop
+                dx := px-X;
+                dy := Y-py;
+                if dx > 255 then dx := 255; elsif dx < -255 then dx := -255; end if;
+                if dy > 255 then dy := 255; elsif dy < -255 then dy := -255; end if;
+                packet(dx, dy, L, R);
+            end loop;
+            packet(px-X, Y-py, left_btn, right_btn);
+            L := left_btn;
+            R := right_btn;
+            assert X = px and Y = py report "ERROR: Cursor position" severity failure;
         end procedure;
 
         procedure press_button(
@@ -117,11 +159,11 @@ begin
             assert pixel_color = expected
                 report "Incorrect pixel at address "
                        & integer'image(addr)
-                severity error;
+                severity failure;
 
             assert valid_pixel = '1'
                 report "Invalid pixel"
-                severity error;
+                severity failure;
         end procedure;
 
         procedure draw_pixel(
@@ -129,26 +171,19 @@ begin
             py : integer
         ) is
         begin
-            X <= px;
-            Y <= py;
-            L <= '1';
+            mouse(px, py, '1', '0');
 
             tick;
             tick;
             tick;
 
-            L <= '0';
+            mouse(X, Y, '0', R);
 
             tick;
             tick;
         end procedure;
 
     begin
-
-        ------------------------------------------------
-        -- TEST 1: RESET
-        ------------------------------------------------
-
         rst <= '1';
 
         tick;
@@ -160,14 +195,10 @@ begin
 
         assert enable = '0'
             report "Reset failed"
-            severity error;
+            severity failure;
 
         report "RESET TEST PASSED"
             severity note;
-
-        ------------------------------------------------
-        -- TEST 2: INITIAL IMAGE
-        ------------------------------------------------
 
         check_pixel(0, x"28E");
         check_pixel(307199, x"240");
@@ -175,42 +206,32 @@ begin
         report "INITIAL IMAGE TEST PASSED"
             severity note;
 
-        ------------------------------------------------
-        -- TEST 3: DRAW RED PIXEL
-        ------------------------------------------------
-
-        draw_pixel(100, 50);
+    draw_pixel(100, 50);
 
         check_pixel(32100, x"F00");
 
         report "RED PIXEL TEST PASSED"
             severity note;
 
-        ------------------------------------------------
-        -- TEST 4: CONTINUOUS DRAWING
-        ------------------------------------------------
-
-        X <= 101;
-        Y <= 50;
-        L <= '1';
+        mouse(101, 50, '1', '0');
 
         tick;
         tick;
         tick;
 
-        X <= 102;
+        mouse(102, Y, L, R);
 
         tick;
         tick;
         tick;
 
-        X <= 103;
+        mouse(103, Y, L, R);
 
         tick;
         tick;
         tick;
 
-        L <= '0';
+        mouse(X, Y, '0', R);
 
         tick;
         tick;
@@ -222,10 +243,6 @@ begin
         report "CONTINUOUS DRAWING TEST PASSED"
             severity note;
 
-        ------------------------------------------------
-        -- TEST 5: CHANGE RED INTENSITY
-        ------------------------------------------------
-
         press_button(BTND);
 
         draw_pixel(104, 50);
@@ -234,10 +251,6 @@ begin
 
         report "RED INTENSITY TEST PASSED"
             severity note;
-
-        ------------------------------------------------
-        -- TEST 6: CHANGE GREEN INTENSITY
-        ------------------------------------------------
 
         press_button(BTNC);
         press_button(BTNU);
@@ -249,10 +262,6 @@ begin
         report "GREEN INTENSITY TEST PASSED"
             severity note;
 
-        ------------------------------------------------
-        -- TEST 7: CHANGE BLUE INTENSITY
-        ------------------------------------------------
-
         press_button(BTNC);
         press_button(BTNU);
 
@@ -263,20 +272,13 @@ begin
         report "BLUE INTENSITY TEST PASSED"
             severity note;
 
-        ------------------------------------------------
-        -- TEST 8: ERASE PIXEL
-        ------------------------------------------------
-
-        X <= 100;
-        Y <= 50;
-
-        R <= '1';
+        mouse(100, 50, '0', '1');
 
         tick;
         tick;
         tick;
 
-        R <= '0';
+        mouse(X, Y, L, '0');
 
         tick;
         tick;
@@ -286,20 +288,12 @@ begin
         report "ERASE TEST PASSED"
             severity note;
 
-        ------------------------------------------------
-        -- TEST 9: DRAW FIRST PIXEL
-        ------------------------------------------------
-
         draw_pixel(0, 0);
 
         check_pixel(0, x"E11");
 
         report "FIRST PIXEL TEST PASSED"
             severity note;
-
-        ------------------------------------------------
-        -- TEST 10: DRAW LAST PIXEL
-        ------------------------------------------------
 
         draw_pixel(639, 479);
 
@@ -308,17 +302,10 @@ begin
         report "LAST PIXEL TEST PASSED"
             severity note;
 
-        ------------------------------------------------
-        -- TEST 11: SAVE MODE
-        ------------------------------------------------
-
         -- EDIT -> SAVE
         press_button(BTNR);
 
-        X <= 100;
-        Y <= 50;
-
-        L <= '1';
+        mouse(100, 50, '1', '0');
 
         for i in 1 to 5 loop
 
@@ -326,11 +313,11 @@ begin
 
             assert enable = '0'
                 report "Writing allowed in SAVE mode"
-                severity error;
+                severity failure;
 
         end loop;
 
-        L <= '0';
+        mouse(X, Y, '0', R);
 
         tick;
         tick;
@@ -341,17 +328,10 @@ begin
         report "SAVE MODE TEST PASSED"
             severity note;
 
-        ------------------------------------------------
-        -- TEST 12: LOAD MODE
-        ------------------------------------------------
-
         -- SAVE -> LOAD
         press_button(BTNR);
 
-        X <= 100;
-        Y <= 50;
-
-        L <= '1';
+        mouse(100, 50, '1', '0');
 
         for i in 1 to 5 loop
 
@@ -359,11 +339,11 @@ begin
 
             assert enable = '0'
                 report "Writing allowed in LOAD mode"
-                severity error;
+                severity failure;
 
         end loop;
 
-        L <= '0';
+        mouse(X, Y, '0', R);
 
         tick;
         tick;
@@ -372,10 +352,6 @@ begin
 
         report "LOAD MODE TEST PASSED"
             severity note;
-
-        ------------------------------------------------
-        -- TEST 13: RETURN TO EDIT MODE
-        ------------------------------------------------
 
         -- LOAD -> EDIT
         press_button(BTNR);
@@ -387,37 +363,25 @@ begin
         report "RETURN TO EDIT TEST PASSED"
             severity note;
 
-        ------------------------------------------------
-        -- TEST 14: DISPLAY DISABLED
-        ------------------------------------------------
-
         display <= '0';
 
         tick;
 
         assert pixel_color = x"000"
             report "Display blanking failed"
-            severity error;
+            severity failure;
 
         assert valid_pixel = '0'
             report "Valid pixel must be zero"
-            severity error;
+            severity failure;
 
         report "DISPLAY DISABLED TEST PASSED"
             severity note;
-
-        ------------------------------------------------
-        -- TEST 15: DISPLAY RE-ENABLED
-        ------------------------------------------------
 
         check_pixel(32100, x"E11");
 
         report "DISPLAY ENABLED TEST PASSED"
             severity note;
-
-        ------------------------------------------------
-        -- TEST 16: MEMORY CONTENT AFTER RESET
-        ------------------------------------------------
 
         rst <= '1';
 
@@ -436,10 +400,6 @@ begin
         report "MEMORY RETENTION TEST PASSED"
             severity note;
 
-        ------------------------------------------------
-        -- TEST 17: DEFAULT COLOR AFTER RESET
-        ------------------------------------------------
-
         draw_pixel(107, 50);
 
         check_pixel(32107, x"F00");
@@ -447,11 +407,7 @@ begin
         report "DEFAULT COLOR TEST PASSED"
             severity note;
 
-        ------------------------------------------------
-        -- END OF TESTS
-        ------------------------------------------------
-
-        report "ALL 17 CONTROL UNIT + BUFFER TESTS COMPLETED"
+        report "ALL 17 CONTROL UNIT + BUFFER TESTS PASSED"
             severity note;
 
         wait;

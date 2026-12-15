@@ -1,12 +1,13 @@
 library IEEE;
 use IEEE.STD_LOGIC_1164.ALL;
+use IEEE.NUMERIC_STD.ALL;
 
 entity button_control_tb is
 end button_control_tb;
 
 architecture Behavioral of button_control_tb is
 
-    constant CLK_PERIOD : time := 10 ns;
+    constant CLK_PERIOD : time := 40 ns;
     constant DEBOUNCE_CYCLES : positive := 4;
 
     signal clk : std_logic := '0';
@@ -27,10 +28,12 @@ architecture Behavioral of button_control_tb is
     signal BTNC_db : std_logic;
 
     -- Mouse inputs
-    signal L : std_logic := '0';
-    signal R : std_logic := '0';
-    signal X : integer range 0 to 639 := 100;
-    signal Y : integer range 0 to 479 := 50;
+    signal clk100 : std_logic := '0';
+    signal data_ready : std_logic := '0';
+    signal ps2_button_left, ps2_button_right : std_logic := '0';
+    signal ps2_x, ps2_y : std_logic_vector(8 downto 0) := (others => '0');
+    signal X : integer range 0 to 639;
+    signal Y : integer range 0 to 479;
 
     -- Control Unit outputs
     signal enable : std_logic;
@@ -48,6 +51,7 @@ architecture Behavioral of button_control_tb is
 begin
 
     clk <= not clk after CLK_PERIOD / 2;
+    clk100 <= not clk100 after 5 ns;
 
     -- Button Controller
     BC : entity work.button_controller
@@ -80,10 +84,14 @@ begin
             clk => clk,
             rst => rst,
 
-            L => L,
-            R => R,
-            X => X,
-            Y => Y,
+            clk100 => clk100,
+            data_ready => data_ready,
+            ps2_button_left => ps2_button_left,
+            ps2_button_right => ps2_button_right,
+            ps2_x => ps2_x,
+            ps2_y => ps2_y,
+            cursor_x => X,
+            cursor_y => Y,
 
             BTNL => BTNL_db,
             BTNR => BTNR_db,
@@ -180,11 +188,28 @@ begin
             wait_cycles(10);
         end procedure;
 
+        procedure packet(dx, dy : integer; left_btn, right_btn : std_logic) is
+        begin
+            tick;
+            ps2_x <= std_logic_vector(to_signed(dx, 9));
+            ps2_y <= std_logic_vector(to_signed(dy, 9));
+            ps2_button_left <= left_btn;
+            ps2_button_right <= right_btn;
+            data_ready <= '1';
+            wait until rising_edge(clk100);
+            wait for 1 ns;
+            data_ready <= '0';
+            -- Three edges: synchronize request and capture payload.
+            tick;
+            tick;
+            tick;
+        end procedure;
+
         procedure draw_pixel(
             expected_color : std_logic_vector(11 downto 0)
         ) is
         begin
-            L <= '1';
+            packet(100-X, Y-50, '1', '0');
             tick;
 
             assert enable = '1'
@@ -201,7 +226,7 @@ begin
 
             tick;
 
-            L <= '0';
+            packet(0, 0, '0', '0');
             wait_cycles(3);
         end procedure;
 
@@ -320,14 +345,14 @@ begin
             severity failure;
 
         -- TEST 10: Drawing disabled in SAVE
-        L <= '1';
+        packet(0, 0, '1', '0');
         wait_cycles(3);
 
         assert enable = '0'
             report "ERROR: Drawing allowed in SAVE"
             severity failure;
 
-        L <= '0';
+        packet(0, 0, '0', '0');
 
         -- TEST 11: Next slot with bouncing
         bouncing_press(BTNU);
@@ -398,14 +423,14 @@ begin
             severity failure;
 
         -- TEST 17: Erasing disabled in LOAD
-        R <= '1';
+        packet(0, 0, '0', '1');
         wait_cycles(3);
 
         assert enable = '0'
             report "ERROR: Erasing allowed in LOAD"
             severity failure;
 
-        R <= '0';
+        packet(0, 0, '0', '0');
 
         -- TEST 18: LOAD -> EDIT
         press_button(BTNR);

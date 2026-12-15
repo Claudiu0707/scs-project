@@ -9,11 +9,8 @@ architecture Behavioral of control_ssd_tb is
     signal clk : std_logic := '0';
     signal rst : std_logic := '0';
 
-    -- Mouse inputs
-    signal L : std_logic := '0';
-    signal R : std_logic := '0';
-    signal X : integer range 0 to 639 := 0;
-    signal Y : integer range 0 to 479 := 0;
+    -- Mouse remains idle during SSD tests
+    signal clk100 : std_logic := '0';
 
     -- Board buttons
     signal BTNL : std_logic := '0';
@@ -43,6 +40,7 @@ architecture Behavioral of control_ssd_tb is
 begin
 
     clk <= not clk after 20 ns;
+    clk100 <= not clk100 after 5 ns;
 
     -- Control Unit
     CU: entity work.control_unit
@@ -52,10 +50,14 @@ begin
         port map (
             clk => clk,
             rst => rst,
-            L => L,
-            R => R,
-            X => X,
-            Y => Y,
+            clk100 => clk100,
+            data_ready => '0',
+            ps2_button_left => '0',
+            ps2_button_right => '0',
+            ps2_x => (others => '0'),
+            ps2_y => (others => '0'),
+            cursor_x => open,
+            cursor_y => open,
             BTNL => BTNL,
             BTNR => BTNR,
             BTNU => BTNU,

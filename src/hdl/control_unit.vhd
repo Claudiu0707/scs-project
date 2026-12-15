@@ -10,10 +10,10 @@ entity control_unit is
         clk : in std_logic;
         rst : in std_logic;
 
-        L : in std_logic;
-        R : in std_logic;
-        X : in integer range 0 to 639;
-        Y : in integer range 0 to 479;
+        clk100 : in std_logic;
+        data_ready : in std_logic;
+        ps2_button_left, ps2_button_right : in std_logic;
+        ps2_x, ps2_y : in std_logic_vector(8 downto 0);
 
         BTNL : in std_logic;
         BTNR : in std_logic;
@@ -32,7 +32,10 @@ entity control_unit is
         load_request : out std_logic;
         save_request : out std_logic;
 
-        display_enable : out std_logic);
+        display_enable : out std_logic;
+        cursor_x : out integer range 0 to 639;
+        cursor_y : out integer range 0 to 479
+        );
 end control_unit;
 
 architecture Behavioral of control_unit is
@@ -70,7 +73,74 @@ architecture Behavioral of control_unit is
     signal saved_color : std_logic_vector(11 downto 0) := x"000";
     signal current_color : std_logic_vector(11 downto 0);
 
+    signal mouse_x, transfer_x, X : integer range 0 to 639 := 320;
+    signal mouse_y, transfer_y, Y : integer range 0 to 479 := 240;
+    signal mouse_left, mouse_right, transfer_left, transfer_right, L, R : std_logic := '0';
+    signal req, ack, req_q1, req_q2, ack_q1, ack_q2 : std_logic := '0';
+    attribute ASYNC_REG : string;
+    attribute ASYNC_REG of req_q1, req_q2, ack_q1, ack_q2 : signal is "TRUE";
+
 begin
+
+    process(clk100)
+        variable next_x, next_y : integer;
+    begin
+        if rising_edge(clk100) then
+            if rst = '1' then
+                mouse_x <= 320; mouse_y <= 240;
+                mouse_left <= '0'; mouse_right <= '0';
+            elsif data_ready = '1' then
+                next_x := mouse_x + to_integer(signed(ps2_x));
+                next_y := mouse_y - to_integer(signed(ps2_y));
+                if next_x < 0 then mouse_x <= 0;
+                elsif next_x > 639 then mouse_x <= 639;
+                else mouse_x <= next_x; end if;
+                if next_y < 0 then mouse_y <= 0;
+                elsif next_y > 479 then mouse_y <= 479;
+                else mouse_y <= next_y; end if;
+                mouse_left <= ps2_button_left;
+                mouse_right <= ps2_button_right;
+            end if;
+        end if;
+    end process;
+
+    process(clk100)
+    begin
+        if rising_edge(clk100) then
+            if rst = '1' then
+                req <= '0'; ack_q1 <= '0'; ack_q2 <= '0';
+                transfer_x <= 320; transfer_y <= 240;
+                transfer_left <= '0'; transfer_right <= '0';
+            else
+                ack_q1 <= ack; ack_q2 <= ack_q1;
+                if req = ack_q2 then
+                    if mouse_x /= transfer_x or mouse_y /= transfer_y or
+                       mouse_left /= transfer_left or mouse_right /= transfer_right then
+                        transfer_x <= mouse_x; transfer_y <= mouse_y;
+                        transfer_left <= mouse_left; transfer_right <= mouse_right;
+                        req <= not req;
+                    end if;
+                end if;
+            end if;
+        end if;
+    end process;
+
+    process(clk)
+    begin
+        if rising_edge(clk) then
+            if rst = '1' then
+                req_q1 <= '0'; req_q2 <= '0'; ack <= '0';
+                X <= 320; Y <= 240; L <= '0'; R <= '0';
+            else
+                req_q1 <= req; req_q2 <= req_q1;
+                if req_q2 /= ack then
+                    X <= transfer_x; Y <= transfer_y;
+                    L <= transfer_left; R <= transfer_right;
+                    ack <= req_q2;
+                end if;
+            end if;
+        end if;
+    end process;
     selected_color <= std_logic_vector(red_value & green_value & blue_value);
     current_color <= selected_color when L = '1'
                      else x"FFF";
@@ -290,5 +360,8 @@ begin
     display_enable <= '1' when (mode = LOAD or mode = SAVE)
                                and rst = '0'
                       else '0';
+                      
+    cursor_x <= X;
+    cursor_y <= Y;
 
 end Behavioral;

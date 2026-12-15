@@ -1,5 +1,6 @@
 library IEEE;
 use IEEE.STD_LOGIC_1164.ALL;
+use IEEE.NUMERIC_STD.ALL;
 
 entity control_unit_tb is
 end control_unit_tb;
@@ -11,10 +12,12 @@ architecture Behavioral of control_unit_tb is
     signal clk : std_logic := '0';
     signal rst : std_logic := '0';
 
-    signal L : std_logic := '0';
-    signal R : std_logic := '0';
-    signal X : integer range 0 to 639 := 0;
-    signal Y : integer range 0 to 479 := 0;
+    signal clk100 : std_logic := '0';
+    signal data_ready : std_logic := '0';
+    signal ps2_button_left, ps2_button_right : std_logic := '0';
+    signal ps2_x, ps2_y : std_logic_vector(8 downto 0) := (others => '0');
+    signal X : integer range 0 to 639;
+    signal Y : integer range 0 to 479;
 
     signal BTNL : std_logic := '0';
     signal BTNR : std_logic := '0';
@@ -36,6 +39,7 @@ architecture Behavioral of control_unit_tb is
 
 begin
     clk <= not clk after 20 ns;
+    clk100 <= not clk100 after 5 ns;
 
     sim: entity work.control_unit
         generic map (
@@ -44,10 +48,14 @@ begin
         port map (
             clk => clk,
             rst => rst,
-            L => L,
-            R => R,
-            X => X,
-            Y => Y,
+            clk100 => clk100,
+            data_ready => data_ready,
+            ps2_button_left => ps2_button_left,
+            ps2_button_right => ps2_button_right,
+            ps2_x => ps2_x,
+            ps2_y => ps2_y,
+            cursor_x => X,
+            cursor_y => Y,
             BTNL => BTNL,
             BTNR => BTNR,
             BTNU => BTNU,
@@ -62,12 +70,48 @@ begin
             display_enable => display_enable);
 
     process
+        variable L, R : std_logic := '0';
 
         -- Wait for one clock cycle
         procedure tick is
         begin
             wait until rising_edge(clk);
             wait for 1 ns;
+        end procedure;
+
+        -- Send one PS/2 packet, aligned to the 25 MHz clock.
+        procedure packet(dx, dy : integer; left_btn, right_btn : std_logic) is
+        begin
+            tick;
+            ps2_x <= std_logic_vector(to_signed(dx, 9));
+            ps2_y <= std_logic_vector(to_signed(dy, 9));
+            ps2_button_left <= left_btn;
+            ps2_button_right <= right_btn;
+            data_ready <= '1';
+            wait until rising_edge(clk100);
+            wait for 1 ns;
+            data_ready <= '0';
+            -- Three edges: synchronize request and capture payload.
+            tick;
+            tick;
+            tick;
+        end procedure;
+
+        procedure mouse(px, py : integer; left_btn, right_btn : std_logic) is
+            variable dx, dy : integer;
+        begin
+            -- Split large movements into legal signed 9-bit packets.
+            while abs(px-X) > 255 or abs(py-Y) > 255 loop
+                dx := px-X;
+                dy := Y-py;
+                if dx > 255 then dx := 255; elsif dx < -255 then dx := -255; end if;
+                if dy > 255 then dy := 255; elsif dy < -255 then dy := -255; end if;
+                packet(dx, dy, L, R);
+            end loop;
+            packet(px-X, Y-py, left_btn, right_btn);
+            L := left_btn;
+            R := right_btn;
+            assert X = px and Y = py report "ERROR: Cursor position" severity failure;
         end procedure;
 
         -- Press and release a board button
@@ -85,8 +129,11 @@ begin
         -- Reset the control unit
         procedure reset_unit is
         begin
-            L <= '0';
-            R <= '0';
+            L := '0';
+            R := '0';
+            ps2_button_left <= '0';
+            ps2_button_right <= '0';
+            data_ready <= '0';
 
             BTNL <= '0';
             BTNR <= '0';
@@ -109,9 +156,7 @@ begin
                 in std_logic_vector(11 downto 0)
         ) is
         begin
-            X <= px;
-            Y <= py;
-            L <= '1';
+            mouse(px, py, '1', R);
 
             tick;
 
@@ -133,15 +178,11 @@ begin
                 report "ERROR: Write pulse too long"
                 severity failure;
 
-            L <= '0';
+            mouse(X, Y, '0', R);
             tick;
         end procedure;
 
     begin
-
-        ------------------------------------------------
-        -- SECTION 1: RESET TESTS
-        ------------------------------------------------
 
         rst <= '1';
         tick;
@@ -185,17 +226,13 @@ begin
             report "ERROR: SSD active in EDIT mode"
             severity failure;
 
+        assert X = 320 and Y = 240 report "ERROR: Cursor reset" severity failure;
+
         report "RESET TESTS PASSED"
             severity note;
 
-        ------------------------------------------------
-        -- SECTION 2: PIXEL DRAWING TESTS
-        ------------------------------------------------
-
         -- Draw red pixel at (100, 50)
-        X <= 100;
-        Y <= 50;
-        L <= '1';
+        mouse(100, 50, '1', R);
 
         tick;
 
@@ -228,7 +265,7 @@ begin
         end loop;
 
         -- Mouse movement on X
-        X <= 101;
+        mouse(101, Y, L, R);
         tick;
 
         assert enable = '1'
@@ -242,7 +279,7 @@ begin
         tick;
 
         -- Mouse movement on Y
-        Y <= 51;
+        mouse(X, 51, L, R);
         tick;
 
         assert enable = '1'
@@ -256,7 +293,7 @@ begin
         tick;
 
         -- Release mouse button
-        L <= '0';
+        mouse(X, Y, '0', R);
         tick;
 
         assert enable = '0'
@@ -266,11 +303,7 @@ begin
         -- Press again at same position
         draw_pixel(101, 51, x"F00");
 
-        ------------------------------------------------
-        -- SECTION 3: ERASING TESTS
-        ------------------------------------------------
-
-        R <= '1';
+        mouse(X, Y, L, '1');
         tick;
 
         assert enable = '1'
@@ -284,7 +317,7 @@ begin
         tick;
 
         -- Move while erasing
-        X <= 102;
+        mouse(102, Y, L, R);
         tick;
 
         assert enable = '1'
@@ -301,7 +334,7 @@ begin
 
         tick;
 
-        R <= '0';
+        mouse(X, Y, L, '0');
         tick;
 
         assert enable = '0'
@@ -309,8 +342,7 @@ begin
             severity failure;
 
         -- Both mouse buttons pressed
-        L <= '1';
-        R <= '1';
+        mouse(X, Y, '1', '1');
         tick;
 
         assert enable = '1'
@@ -323,16 +355,11 @@ begin
 
         tick;
 
-        L <= '0';
-        R <= '0';
+        mouse(X, Y, '0', '0');
         tick;
 
         report "PIXEL DRAWING AND ERASING TESTS PASSED"
             severity note;
-
-        ------------------------------------------------
-        -- SECTION 4: RGB COLOR TESTS
-        ------------------------------------------------
 
         reset_unit;
 
@@ -437,9 +464,7 @@ begin
         draw_pixel(116, 50, x"E11");
 
         -- Test color change while drawing
-        X <= 117;
-        Y <= 50;
-        L <= '1';
+        mouse(117, 50, '1', R);
 
         tick;
 
@@ -461,24 +486,18 @@ begin
 
         tick;
 
-        L <= '0';
+        mouse(X, Y, '0', R);
         tick;
 
         report "RGB COLOR TESTS PASSED"
             severity note;
-
-        ------------------------------------------------
-        -- SECTION 5: OPERATION MODE TESTS
-        ------------------------------------------------
 
         reset_unit;
 
         -- EDIT -> SAVE
         press_button(BTNR);
 
-        L <= '1';
-        X <= 200;
-        Y <= 100;
+        mouse(200, 100, '1', R);
 
         tick;
 
@@ -506,13 +525,13 @@ begin
 
         tick;
 
-        L <= '0';
+        mouse(X, Y, '0', R);
         tick;
 
         -- EDIT -> LOAD
         press_button(BTNL);
 
-        R <= '1';
+        mouse(X, Y, L, '1');
         tick;
 
         assert enable = '0'
@@ -535,7 +554,7 @@ begin
 
         tick;
 
-        R <= '0';
+        mouse(X, Y, L, '0');
         tick;
 
         -- Hold right button
@@ -548,7 +567,7 @@ begin
         BTNR <= '0';
         tick;
 
-        L <= '1';
+        mouse(X, Y, '1', R);
         tick;
 
         assert enable = '0'
@@ -564,15 +583,11 @@ begin
 
         tick;
 
-        L <= '0';
+        mouse(X, Y, '0', R);
         tick;
 
         report "OPERATION MODE TESTS PASSED"
             severity note;
-
-        ------------------------------------------------
-        -- SECTION 6: MEMORY SLOT TESTS
-        ------------------------------------------------
 
         reset_unit;
 
@@ -681,10 +696,6 @@ begin
         report "MEMORY SLOT TESTS PASSED"
             severity note;
 
-        ------------------------------------------------
-        -- SECTION 7: SAVE REQUEST TESTS
-        ------------------------------------------------
-
         reset_unit;
 
         -- BTNC in EDIT must not save
@@ -772,10 +783,6 @@ begin
 
         report "SAVE REQUEST TESTS PASSED"
             severity note;
-
-        ------------------------------------------------
-        -- SECTION 8: LOAD REQUEST TESTS
-        ------------------------------------------------
 
         reset_unit;
 
@@ -867,10 +874,6 @@ begin
         report "LOAD REQUEST TESTS PASSED"
             severity note;
 
-        ------------------------------------------------
-        -- SECTION 9: MEMORY REQUEST RESET TESTS
-        ------------------------------------------------
-
         reset_unit;
 
         -- EDIT -> SAVE
@@ -926,12 +929,17 @@ begin
 
         report "MEMORY REQUEST RESET TESTS PASSED"
             severity note;
-
-        ------------------------------------------------
-        -- SECTION 10: PIXEL BOUNDARY TESTS
-        ------------------------------------------------
-
+            
         reset_unit;
+
+        -- Check movement without clicking and clipping at all edges.
+        mouse(0, 0, '0', '0');
+        packet(-20, 20, '0', '0');
+        assert X = 0 and Y = 0 report "ERROR: Upper/left clipping" severity failure;
+        mouse(639, 479, '0', '0');
+        packet(20, -20, '0', '0');
+        assert X = 639 and Y = 479 report "ERROR: Lower/right clipping" severity failure;
+        assert enable = '0' report "ERROR: Cursor movement caused write" severity failure;
 
         -- First pixel
         draw_pixel(0, 0, x"F00");
@@ -951,10 +959,6 @@ begin
 
         report "PIXEL BOUNDARY TESTS PASSED"
             severity note;
-
-        ------------------------------------------------
-        -- SECTION 11: SSD CONTROL TESTS
-        ------------------------------------------------
 
         reset_unit;
 
@@ -1094,10 +1098,6 @@ begin
 
         report "ALL SSD CONTROL TESTS PASSED"
             severity note;
-
-        ------------------------------------------------
-        -- FINAL TEST
-        ------------------------------------------------
 
         assert enable = '0'
             report "ERROR: Final IDLE failed"
