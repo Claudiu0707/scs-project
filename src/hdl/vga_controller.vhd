@@ -46,7 +46,10 @@ begin
     -- Update horizontal and vertical count 
     process (clk)
     begin
-        if rising_edge(clk) then
+        if rst = '1' then
+            horizontal_count <= 0;
+            vertical_count   <= 0;
+        elsif rising_edge(clk) then
             horizontal_count <= horizontal_count + 1;
             if horizontal_count = H_TOTAL_SIZE - 1 then
                 horizontal_count <= 0;
