@@ -20,6 +20,8 @@ entity control_unit is
         BTNU : in std_logic;
         BTND : in std_logic;
         BTNC : in std_logic;
+        
+        busy : in std_logic := '0';
 
         enable : out std_logic;
         write_addr : out integer range 0 to 307199;
@@ -287,12 +289,12 @@ begin
                 load_reg <= '0';
                 save_reg <= '0';
                 -- LOAD -> EDIT
-                if mode = LOAD then
+                if mode = LOAD and busy = '0' then
                     if BTNR = '1' and prev_btnr = '0' then
                         load_reg <= '1';
                     end if;
                 -- Confirm saving
-                elsif mode = SAVE then
+                elsif mode = SAVE and busy = '0' then
                     if BTNC = '1' and prev_btnc = '0' then
                         -- Do not save while changing mode
                         if not (BTNR = '1' and prev_btnr = '0')
@@ -314,7 +316,7 @@ begin
                 saved_x <= 0;
                 saved_y <= 0;
                 saved_color <= x"000";
-            elsif mode /= EDIT then
+            elsif mode /= EDIT or busy = '1' then
                 state <= IDLE;
             else
                 case state is
@@ -354,8 +356,9 @@ begin
     save_request <= save_reg;
     --writing(drawing) the pixel happens only in edit mode
     enable <= '1' when state = WRITE_PIXEL
-                       and mode = EDIT
-                       and rst = '0'
+                   and mode = EDIT
+                   and busy = '0'
+                   and rst = '0'
               else '0';
     display_enable <= '1' when (mode = LOAD or mode = SAVE)
                                and rst = '0'

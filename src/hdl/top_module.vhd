@@ -66,8 +66,49 @@ architecture Structural of top_module is
     -- Cursor position
     signal cursor_x: integer range 0 to 639;
     signal cursor_y: integer range 0 to 479;
+    
+    -- Memory Controller status
+signal busy : std_logic;
+
+-- SAVE interface
+signal save_read : std_logic;
+signal save_addr : integer range 0 to 307199;
+signal save_data : std_logic_vector(11 downto 0);
+
+-- LOAD interface
+signal load_enable : std_logic;
+signal load_addr : integer range 0 to 307199;
+signal load_color : std_logic_vector(11 downto 0);
+
+-- Multiplexer outputs
+signal buffer_enable : std_logic;
+signal buffer_addr : integer range 0 to 307199;
+signal buffer_color : std_logic_vector(11 downto 0);
+
+-- Logical memory interface
+signal mem_req : std_logic;
+signal mem_write : std_logic;
+signal mem_addr : integer range 0 to 2457599;
+signal mem_wr_data : std_logic_vector(15 downto 0);
+
+signal mem_ready : std_logic := '0';
+signal mem_rd_valid : std_logic := '0';
+signal mem_rd_data : std_logic_vector(15 downto 0)
+    := (others => '0');
 
 begin
+
+      buffer_enable <= load_enable when busy = '1'
+                     else enable when save_request = '0'
+                                      and load_request = '0'
+                     else '0';
+
+    buffer_addr <= load_addr when busy = '1'
+                   else write_addr;
+
+    buffer_color <= load_color when busy = '1'
+                    else color;
+
 
     button_controller_entity:
     entity WORK.button_controller
@@ -140,8 +181,43 @@ begin
         display_enable => display_enable,
 
         cursor_x => cursor_x,
-        cursor_y => cursor_y
+        cursor_y => cursor_y,
+        
+        busy => busy
     );
+    
+    
+    memory_controller_entity:
+entity WORK.memory_controller
+generic map (
+    NUM_PIXELS => 307200,
+    NUM_SLOTS => 8
+)
+port map (
+    clk => clk25,
+    rst => rst,
+
+    save_request => save_request,
+    load_request => load_request,
+    selected_slot => selected_slot,
+    busy => busy,
+
+    save_read => save_read,
+    save_addr => save_addr,
+    save_data => save_data,
+
+    load_enable => load_enable,
+    load_addr => load_addr,
+    load_color => load_color,
+
+    mem_req => mem_req,
+    mem_write => mem_write,
+    mem_addr => mem_addr,
+    mem_wr_data => mem_wr_data,
+
+    mem_ready => mem_ready,
+    mem_rd_valid => mem_rd_valid,
+    mem_rd_data => mem_rd_data);
 
     vga_module_entity:
     entity WORK.vga_module
@@ -149,12 +225,16 @@ begin
         CLK100MHZ => CLK100MHZ,
         rst => rst,
 
-        enable => enable,
-        write_addr => write_addr,
-        color => color,
+        enable => buffer_enable,
+        write_addr => buffer_addr,
+        color => buffer_color,
 
         cursor_x => cursor_x,
         cursor_y => cursor_y,
+        
+        save_read => save_read,
+        save_addr => save_addr,
+        save_data => save_data,
 
         CLK25MHZ => clk25,
 

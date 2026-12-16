@@ -14,6 +14,10 @@ entity vga_module is
         cursor_x: in integer range 0 to 639;
         cursor_y: in integer range 0 to 479;
         
+        save_read: in std_logic := '0';
+        save_addr: in integer range 0 to 307199 := 0;
+        save_data: out std_logic_vector(11 downto 0);
+        
         -- Pixel clock output
         CLK25MHZ:   out std_logic;
 
@@ -88,7 +92,10 @@ begin
         color       => color,
         display     => display,
         pixel_color => pixel_color,
-        valid_pixel => valid_pixel);  
+        valid_pixel => valid_pixel,
+        save_read   => save_read,
+        save_addr   => save_addr,
+        save_data   => save_data);  
         
     CLK25MHZ <= clk25;
   

@@ -14,7 +14,11 @@ entity image_refresh_buffer is
         
         --colors of the pixel on 12 bits
         pixel_color: out std_logic_vector(11 downto 0);
-        valid_pixel: out std_logic
+        valid_pixel: out std_logic;
+        save_read : in std_logic := '0';
+        save_addr : in integer range 0 to 307199 := 0;
+        save_data : out std_logic_vector(11 downto 0)
+    
 
   );
 end image_refresh_buffer;
@@ -517,6 +521,8 @@ attribute ram_style of image_mem: signal is "block";
 signal valid_reg: std_logic:='0';
 signal read_data: std_logic_vector(11 downto 0):=(others=>'0');
 
+signal save_data_reg : std_logic_vector(11 downto 0):= (others => '0');
+
 begin
 
 process(clk)
@@ -538,6 +544,9 @@ process(clk)
             --write a new pixel
             if enable='1' then 
                  image_mem(write_addr) <= color;
+                 
+              elsif save_read = '1' then
+                    save_data_reg <= image_mem(save_addr);
             end if;
         end if;
   end process;
@@ -550,4 +559,6 @@ process(clk)
   pixel_color <= read_data when valid_reg='1'
                            else x"000";
   valid_pixel <= valid_reg;
+  
+  save_data <= save_data_reg;
 end Behavioral;
